@@ -5,7 +5,7 @@ local player = Players.LocalPlayer
 
 -- CONFIG
 local URL = "https://script.google.com/macros/s/AKfycbwXjGtHHRcSj1B2jfUOT9eDXn3prrsHVJRpsJpRH4Jpo7boFcqr6juEvXY8vjzfYUDJxQ/exec"
-local KEY = "Trackstats_2026_Sap_X9KM"
+local KEY = getgenv().TRACKSTATS_KEY
 
 local ITEMS = {
     "Essence",
@@ -15,26 +15,32 @@ local ITEMS = {
 
 local INTERVAL = 30
 
--- ANTI DUPLIKASI
-if getgenv().TRACKSTATS_RUNNING then
+-- ANTI DUPLIKASI PER SERVER
+if getgenv().TRACKSTATS_RUNNING == game.JobId then
     return
 end
-getgenv().TRACKSTATS_RUNNING = true
 
+getgenv().TRACKSTATS_RUNNING = game.JobId
+
+-- HTTP REQUEST
 local req = request or http_request or (syn and syn.request)
 
 if not req then
     warn("[Trackstats] HTTP request tidak tersedia")
-    getgenv().TRACKSTATS_RUNNING = nil
     return
 end
 
--- NORMALISASI SAMA DENGAN MAIN SCRIPT
+if not KEY or KEY == "" then
+    warn("[Trackstats] TRACKSTATS_KEY belum diatur")
+    return
+end
+
+-- NORMALISASI
 local function norm(s)
     return tostring(s):lower():gsub("[%s_%-]", "")
 end
 
--- BACA INVENTORY DARI PLAYER ATTRIBUTES
+-- BACA INVENTORY
 local function items()
     local t = {}
     local attrs = player:GetAttributes()
@@ -54,7 +60,9 @@ local function items()
     return t
 end
 
--- TUNGGU DATA PLAYER SIAP
+-- TUNGGU DATA PLAYER
+print("[Trackstats] Menunggu data player...")
+
 for _ = 1, 20 do
     if next(player:GetAttributes()) ~= nil then
         break
@@ -62,11 +70,14 @@ for _ = 1, 20 do
     task.wait(0.5)
 end
 
+-- KIRIM DATA
+local webhookConnected = false
+
 local function send()
     local payload = {
         key = KEY,
         username = player.Name,
-        userId = player.UserId,
+        accountId = player.UserId,
         items = items()
     }
 
@@ -81,14 +92,38 @@ local function send()
         })
     end)
 
-    if success then
-        print("[Trackstats] Data terkirim:", player.Name)
+    if not success then
+        warn("[Trackstats] Request gagal:", response)
+        return
+    end
+
+    local status = response.StatusCode or response.Status
+    local body = response.Body or ""
+
+    local decoded
+    local valid, decodeError = pcall(function()
+        decoded = HttpService:JSONDecode(body)
+    end)
+
+    if status == 200 and valid and decoded.success == true then
+        if not webhookConnected then
+            print("[Trackstats] Webhook Connected")
+            webhookConnected = true
+        end
+
+        print("[Trackstats] Data Updated:", player.Name)
+        print("[Trackstats] Active Accounts:", decoded.accounts)
+
     else
-        warn("[Trackstats] Gagal mengirim:", response)
+        warn("[Trackstats] Webhook Update Failed")
+        warn("[Trackstats] HTTP:", status)
+        warn("[Trackstats] Response:", body)
     end
 end
 
-print("[Trackstats] Aktif untuk", player.Name)
+-- MAIN LOOP
+print("[Trackstats] Aktif untuk:", player.Name)
+print("[Trackstats] Account ID:", player.UserId)
 
 while true do
     send()
