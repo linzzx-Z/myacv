@@ -261,7 +261,7 @@ while remaining() > 0 and failures < 30 do
         end
         log("Trade completed")
         post("AUTO TRADE",
-            "-# Trade completed\n\nFrom : " .. player.Name .. "\nTo : " .. rec.Name
+            "-# Trade completed\n\nFrom : " .. "||" .. player.Name .. "||" .. "\nTo : " .. "||" .. rec.Name .. "||"
             .. "\n\n**Items Sent**\n" .. table.concat(lines, "\n"))
         log("Webhook sent")
         failures = 0
