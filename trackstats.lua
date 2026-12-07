@@ -1,72 +1,66 @@
+local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
-local player = game:GetService("Players").LocalPlayer
+local player = Players.LocalPlayer
 
 local URL = getgenv().TRACKSTATS_URL
 local KEY = getgenv().TRACKSTATS_KEY
-local INTERVAL = 30
-
-local ITEMS = { "Essence", "Golden Seal", "Demonic Syringe" }
-
+local INTERVAL = tonumber(getgenv().TRACKSTATS_INTERVAL) or 300
 local req = request or http_request or (syn and syn.request)
-if not req then warn("[Trackstats] HTTP request tidak tersedia") return end
-if not URL or URL == "" then warn("[Trackstats] URL belum diatur") return end
-if not KEY or KEY == "" then warn("[Trackstats] KEY belum diatur") return end
 
+if not (URL and KEY and req) then return end
 if getgenv().TRACKSTATS_RUNNING == game.JobId then return end
 getgenv().TRACKSTATS_RUNNING = game.JobId
 
+if not game:IsLoaded() then game.Loaded:Wait() end
+
 local function norm(s)
-    return (tostring(s):lower():gsub("[%s_%-]", ""))
+    return (tostring(s):lower():gsub("[^%w]", ""))
 end
 
-local function items()
-    local t = {}
-    local attrs = player:GetAttributes()
-    for _, n in ipairs(ITEMS) do
-        local key = norm(n) .. "count"
-        t[n] = 0
-        for a, v in pairs(attrs) do
-            if norm(a) == key and type(v) == "number" then
-                t[n] = v
-                break
-            end
+local function count(id)
+    local want = norm(id .. "Count")
+    for k, v in pairs(player:GetAttributes()) do
+        if norm(k) == want and type(v) == "number" then
+            return math.floor(v)
         end
     end
-    return t
+    return 0
 end
 
-for _ = 1, 20 do
-    if next(player:GetAttributes()) ~= nil then break end
-    task.wait(0.5)
+-- tunggu data akun termuat (hindari lapor 0 palsu)
+local t0 = os.clock()
+while player:GetAttribute("Rebirths") == nil and os.clock() - t0 < 40 do
+    task.wait(1)
 end
 
-local function enc(s) return HttpService:UrlEncode(tostring(s)) end
+task.wait(math.random(5, 45))
 
-local function send()
-    local it = items()
-    local url = ("%s?key=%s&accountId=%s&username=%s&e=%d&g=%d&d=%d"):format(
-        URL, enc(KEY), enc(player.UserId), enc(player.Name),
-        math.floor(it["Essence"]), math.floor(it["Golden Seal"]), math.floor(it["Demonic Syringe"])
-    )
+local function report()
+    local q = {
+        key = KEY,
+        accountId = tostring(player.UserId),
+        username = player.Name,
+        e = count("Essence"),
+        g = count("GoldenSeal"),
+        d = count("DemonicSyringe"),
+    }
+    local parts = {}
+    for k, v in pairs(q) do
+        parts[#parts + 1] = k .. "=" .. HttpService:UrlEncode(tostring(v))
+    end
+    local url = URL .. (URL:find("?", 1, true) and "&" or "?") .. table.concat(parts, "&")
 
     local ok, res = pcall(req, { Url = url, Method = "GET" })
-    if not ok or not res then
-        warn("[Trackstats] Request gagal:", tostring(res))
-        return
-    end
-
-    local status = tonumber(res.StatusCode or res.Status)
-    local decoded
-    pcall(function() decoded = HttpService:JSONDecode(res.Body or "") end)
-
-    if not (status == 200 and decoded and decoded.success == true) then
-        warn("[Trackstats] Gagal. HTTP:", status, (res.Body or ""):sub(1, 200))
+    if not ok then
+        warn("[Trackstats] Gagal. " .. tostring(res))
+    elseif not (res.Body and res.Body:find('"success":true', 1, true)) then
+        warn("[Trackstats] Gagal. HTTP: " .. tostring(res.StatusCode) .. " " .. tostring(res.Body))
     end
 end
 
 print("[Trackstats] Aktif untuk:", player.Name)
 
 while true do
-    send()
-    task.wait(INTERVAL)
+    report()
+    task.wait(INTERVAL + math.random(0, 20))
 end
