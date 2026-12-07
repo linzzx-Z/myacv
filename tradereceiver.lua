@@ -233,7 +233,7 @@ bEnd.Activated:Connect(function()
             local v = cycle.senders[name][id] or 0
             if v > 0 then it[#it + 1] = nice(id) .. " " .. v end
         end
-        parts[#parts + 1] = name .. "\n-# " .. table.concat(it, "  |  ")
+        parts[#parts + 1] = "||" .. name .. "||" .. "\n-# " .. table.concat(it, "  |  ")
     end
 
     post("TOTAL ITEM IN THIS CYCLE",
@@ -270,10 +270,41 @@ T:WaitForChild("Incoming").OnClientEvent:Connect(function(d)
         setStatus("Trade from " .. s.sender)
         pcall(function() T.Respond:InvokeServer({ Accept = true, From = d.UserId }) end)
         task.wait(DELAY)
-        if not s.closed then pcall(function() T.Ready:InvokeServer(true) end) end
 
         local t0 = os.clock()
-        while not s.closed and os.clock() - t0 < 60 do
+        while not s.closed and os.clock() - t0 < 90 do
+            pcall(function() T.Ready:InvokeServer(true) end)
+            task.wait(0.4)
+            pcall(function() T.Accept:InvokeServer(nil) end)
+            task.wait(1.1)
+        end
+
+        if s.closed and s.reason == "Completed" then
+            task.wait(2)
+            local after = counts()
+            local lines, got = {}, false
+            local rec = cycle.senders[s.sender] or {}
+            for _, id in ipairs(ITEMS) do
+                local delta = after[id] - s.before[id]
+                if delta > 0 then
+                    got = true
+                    lines[#lines + 1] = delta .. " " .. nice(id)
+                    rec[id] = (rec[id] or 0) + delta
+                    cycle.total[id] = (cycle.total[id] or 0) + delta
+                end
+            end
+            if got then
+                cycle.senders[s.sender] = rec
+                cycle.trades += 1
+                post("AUTO TRADE", "-# Items received\n\nFrom : " .. "||" .. s.sender .. "||" .. "\n\n" .. table.concat(lines, "\n"))
+            end
+            refresh()
+        end
+
+        setStatus("Waiting for trade")
+    end)
+end)
+0 do
             pcall(function() T.Accept:InvokeServer(nil) end)
             task.wait(1.5)
         end
