@@ -17,6 +17,7 @@ local JOB_ID = tostring(cfg("Job Id", ""))
 local PLACE_ID = cfg("Place Id", 133151378618377)
 local JOIN_RETRY = cfg("Join Retry", 5)
 local ITEMS = cfg("Items", { "Essence", "GoldenSeal", "DemonicSyringe" })
+for i, v in ipairs(ITEMS) do ITEMS[i] = (tostring(v):gsub("[%s_%-]", "")) end
 local MAX = tonumber(cfg("Max Per Item", 0)) or 0
 local WAIT = cfg("Accept Wait", 5)
 local EXIT = cfg("Exit When Done", true)
@@ -39,48 +40,26 @@ local function mk(class, props, parent)
 end
 
 local sg = mk("ScreenGui", { Name = "AutoTrade", ResetOnSpawn = false }, (gethui and gethui()) or game:GetService("CoreGui"))
-
--- Pakai Scale (65% lebar layar, 72% tinggi layar) biar besar di resolusi machine
-local win = mk("Frame", {
-    Size = UDim2.fromScale(0.65, 0.72),
-    Position = UDim2.fromScale(0.175, 0.08),
-    BackgroundColor3 = BG,
-    BorderSizePixel = 0
-}, sg)
-mk("UICorner", { CornerRadius = UDim.new(0, 12) }, win)
-mk("UIStroke", { Color = Color3.fromRGB(44, 46, 51), Thickness = 1.5 }, win)
-
-local bar = mk("Frame", {
-    Size = UDim2.new(1, 0, 0.13, 0),
-    BackgroundColor3 = BAR,
-    BorderSizePixel = 0
-}, win)
-mk("UICorner", { CornerRadius = UDim.new(0, 12) }, bar)
-
-local titleLbl = mk("TextLabel", {
-    Size = UDim2.new(1, -16, 1, 0),
-    Position = UDim2.new(0, 12, 0, 0),
-    BackgroundTransparency = 1,
-    Text = "AUTO TRADE BY LINZZX Z",
-    TextColor3 = TXT,
-    Font = Enum.Font.GothamBold,
-    TextScaled = true,
+local win = mk("Frame", { Size = UDim2.new(0, 340, 0, 240), Position = UDim2.new(0.5, -170, 0.1, 0), BackgroundColor3 = BG, BorderSizePixel = 0 }, sg)
+mk("UICorner", { CornerRadius = UDim.new(0, 10) }, win)
+mk("UIScale", { Scale = tonumber(cfg("GUI Scale", 1.3)) or 1.3 }, win)
+mk("UIStroke", { Color = Color3.fromRGB(44, 46, 51), Thickness = 1 }, win)
+local bar = mk("Frame", { Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = BAR, BorderSizePixel = 0 }, win)
+mk("UICorner", { CornerRadius = UDim.new(0, 10) }, bar)
+mk("TextLabel", {
+    Size = UDim2.new(1, -16, 1, 0), Position = UDim2.new(0, 12, 0, 0), BackgroundTransparency = 1,
+    Text = "AUTO TRADE BY LINZZX Z", TextColor3 = TXT, Font = Enum.Font.GothamBold, TextSize = 12,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, bar)
-mk("UITextSizeConstraint", { MaxTextSize = 28, MinTextSize = 14 }, titleLbl)
 
 local box = mk("ScrollingFrame", {
-    Size = UDim2.new(1, -16, 0.84, -8),
-    Position = UDim2.new(0, 8, 0.145, 0),
-    BackgroundColor3 = Color3.fromRGB(15, 16, 18),
-    BorderSizePixel = 0,
-    ScrollBarThickness = 6,
-    CanvasSize = UDim2.new(0, 0, 0, 0),
-    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    Size = UDim2.new(1, -20, 1, -48), Position = UDim2.new(0, 10, 0, 40),
+    BackgroundColor3 = Color3.fromRGB(15, 16, 18), BorderSizePixel = 0, ScrollBarThickness = 3,
+    CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
 }, win)
-mk("UICorner", { CornerRadius = UDim.new(0, 10) }, box)
-mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4) }, box)
-mk("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 8) }, box)
+mk("UICorner", { CornerRadius = UDim.new(0, 8) }, box)
+mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, box)
+mk("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingTop = UDim.new(0, 4) }, box)
 
 local dragging, dragStart, startPos
 bar.InputBegan:Connect(function(i)
@@ -101,17 +80,11 @@ end)
 local n = 0
 local function log(msg)
     n += 1
-    local lbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 22),
-        BackgroundTransparency = 1,
-        Text = ("[%s] %s"):format(os.date("%H:%M:%S"), msg),
-        TextColor3 = MUTED,
-        Font = Enum.Font.Code,
-        TextScaled = true,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        LayoutOrder = n,
+    mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
+        Text = ("[%s] %s"):format(os.date("%H:%M:%S"), msg), TextColor3 = MUTED, Font = Enum.Font.Code,
+        TextSize = 11, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = n,
     }, box)
-    mk("UITextSizeConstraint", { MaxTextSize = 22, MinTextSize = 14 }, lbl)
     task.defer(function() box.CanvasPosition = Vector2.new(0, 1e6) end)
 end
 
@@ -149,14 +122,23 @@ end
 
 if RECEIVER == "" then log("Receiver Username belum diatur") return end
 
-for _ = 1, 20 do
-    if next(player:GetAttributes()) ~= nil then break end
-    task.wait(0.5)
+-- tunggu data akun benar-benar termuat (hindari "Backpack empty" palsu)
+do
+    local t0 = os.clock()
+    while player:GetAttribute("Rebirths") == nil and os.clock() - t0 < 40 do
+        task.wait(0.5)
+    end
+    task.wait(3)
 end
 
 local function count(id)
-    local v = player:GetAttribute(id .. "Count")
-    return type(v) == "number" and math.floor(v) or 0
+    local want = (tostring(id) .. "Count"):lower():gsub("[^%w]", "")
+    for k, v in pairs(player:GetAttributes()) do
+        if (tostring(k):lower():gsub("[^%w]", "")) == want and type(v) == "number" then
+            return math.floor(v)
+        end
+    end
+    return 0
 end
 
 local function remaining()
@@ -172,10 +154,20 @@ local function exitGame()
     game:Shutdown()
 end
 
-if remaining() == 0 then
-    log("Backpack empty")
-    exitGame()
-    return
+do
+    local empty = true
+    for _ = 1, 3 do
+        if remaining() > 0 then empty = false break end
+        task.wait(3)
+    end
+    if empty then
+        log("Backpack empty")
+        exitGame()
+        return
+    end
+    local p = {}
+    for _, id in ipairs(ITEMS) do p[#p + 1] = count(id) .. " " .. nice(id) end
+    log("Backpack: " .. table.concat(p, ", "))
 end
 
 -- ===== Join JobId =====
@@ -282,7 +274,7 @@ while remaining() > 0 and failures < 30 do
     end
 
     if closed and reason == "Completed" then
-        task.wait(2)
+        task.wait(3)
         local lines = {}
         for _, id in ipairs(ITEMS) do
             local d = before[id] - count(id)
@@ -298,11 +290,6 @@ while remaining() > 0 and failures < 30 do
         failures += 1
         log("Not completed: " .. tostring(reason or ser(lastErr)))
         call("Cancel")
-        if not sent then
-            local m = 0
-            for _, id in ipairs(ITEMS) do m = math.max(m, count(id)) end
-            cap = math.max(1, math.floor(math.min(cap, m) / 2))
-        end
         task.wait(3)
     end
 end
