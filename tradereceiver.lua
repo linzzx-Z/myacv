@@ -304,33 +304,3 @@ T:WaitForChild("Incoming").OnClientEvent:Connect(function(d)
         setStatus("Waiting for trade")
     end)
 end)
-0 do
-            pcall(function() T.Accept:InvokeServer(nil) end)
-            task.wait(1.5)
-        end
-
-        if s.closed and s.reason == "Completed" then
-            task.wait(2)
-            local after = counts()
-            local lines, got = {}, false
-            local rec = cycle.senders[s.sender] or {}
-            for _, id in ipairs(ITEMS) do
-                local delta = after[id] - s.before[id]
-                if delta > 0 then
-                    got = true
-                    lines[#lines + 1] = delta .. " " .. nice(id)
-                    rec[id] = (rec[id] or 0) + delta
-                    cycle.total[id] = (cycle.total[id] or 0) + delta
-                end
-            end
-            if got then
-                cycle.senders[s.sender] = rec
-                cycle.trades += 1
-                post("AUTO TRADE", "-# Items received\n\nFrom : " .. s.sender .. "\n\n" .. table.concat(lines, "\n"))
-            end
-            refresh()
-        end
-
-        setStatus("Waiting for trade")
-    end)
-end)
