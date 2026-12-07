@@ -83,6 +83,7 @@ local win = mk("Frame", {
     Position = UDim2.new(0.5, -170, 0.08, 0), BackgroundColor3 = BG, BorderSizePixel = 0,
 }, sg)
 mk("UICorner", { CornerRadius = UDim.new(0, 10) }, win)
+mk("UIScale", { Scale = tonumber(cfg("GUI Scale", 1.3)) or 1.3 }, win)
 mk("UIStroke", { Color = STROKE, Thickness = 1 }, win)
 mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, win)
 
