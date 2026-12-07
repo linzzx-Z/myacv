@@ -40,33 +40,47 @@ end
 
 local sg = mk("ScreenGui", { Name = "AutoTrade", ResetOnSpawn = false }, (gethui and gethui()) or game:GetService("CoreGui"))
 
--- Cocok untuk layar portrait: lebar 330, tinggi 290, agak ke atas
+-- Pakai Scale (65% lebar layar, 72% tinggi layar) biar besar di resolusi machine
 local win = mk("Frame", {
-    Size = UDim2.new(0, 330, 0, 290),
-    Position = UDim2.new(0.5, -165, 0.04, 0),
+    Size = UDim2.fromScale(0.65, 0.72),
+    Position = UDim2.fromScale(0.175, 0.08),
     BackgroundColor3 = BG,
     BorderSizePixel = 0
 }, sg)
-mk("UICorner", { CornerRadius = UDim.new(0, 10) }, win)
-mk("UIStroke", { Color = Color3.fromRGB(44, 46, 51), Thickness = 1 }, win)
+mk("UICorner", { CornerRadius = UDim.new(0, 12) }, win)
+mk("UIStroke", { Color = Color3.fromRGB(44, 46, 51), Thickness = 1.5 }, win)
 
-local bar = mk("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = BAR, BorderSizePixel = 0 }, win)
-mk("UICorner", { CornerRadius = UDim.new(0, 10) }, bar)
+local bar = mk("Frame", {
+    Size = UDim2.new(1, 0, 0.13, 0),
+    BackgroundColor3 = BAR,
+    BorderSizePixel = 0
+}, win)
+mk("UICorner", { CornerRadius = UDim.new(0, 12) }, bar)
 
-mk("TextLabel", {
-    Size = UDim2.new(1, -16, 1, 0), Position = UDim2.new(0, 12, 0, 0), BackgroundTransparency = 1,
-    Text = "AUTO TRADE BY LINZZX Z", TextColor3 = TXT, Font = Enum.Font.GothamBold, TextSize = 14,
+local titleLbl = mk("TextLabel", {
+    Size = UDim2.new(1, -16, 1, 0),
+    Position = UDim2.new(0, 12, 0, 0),
+    BackgroundTransparency = 1,
+    Text = "AUTO TRADE BY LINZZX Z",
+    TextColor3 = TXT,
+    Font = Enum.Font.GothamBold,
+    TextScaled = true,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, bar)
+mk("UITextSizeConstraint", { MaxTextSize = 28, MinTextSize = 14 }, titleLbl)
 
 local box = mk("ScrollingFrame", {
-    Size = UDim2.new(1, -16, 1, -50), Position = UDim2.new(0, 8, 0, 44),
-    BackgroundColor3 = Color3.fromRGB(15, 16, 18), BorderSizePixel = 0, ScrollBarThickness = 4,
-    CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    Size = UDim2.new(1, -16, 0.84, -8),
+    Position = UDim2.new(0, 8, 0.145, 0),
+    BackgroundColor3 = Color3.fromRGB(15, 16, 18),
+    BorderSizePixel = 0,
+    ScrollBarThickness = 6,
+    CanvasSize = UDim2.new(0, 0, 0, 0),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
 }, win)
-mk("UICorner", { CornerRadius = UDim.new(0, 8) }, box)
-mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 3) }, box)
-mk("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6), PaddingTop = UDim.new(0, 6) }, box)
+mk("UICorner", { CornerRadius = UDim.new(0, 10) }, box)
+mk("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4) }, box)
+mk("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 8) }, box)
 
 local dragging, dragStart, startPos
 bar.InputBegan:Connect(function(i)
@@ -87,12 +101,17 @@ end)
 local n = 0
 local function log(msg)
     n += 1
-    mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1,
-        Text = ("[%s] %s"):format(os.date("%H:%M:%S"), msg), TextColor3 = MUTED, Font = Enum.Font.Code,
-        TextSize = 14,
-        TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = n,
+    local lbl = mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 22),
+        BackgroundTransparency = 1,
+        Text = ("[%s] %s"):format(os.date("%H:%M:%S"), msg),
+        TextColor3 = MUTED,
+        Font = Enum.Font.Code,
+        TextScaled = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = n,
     }, box)
+    mk("UITextSizeConstraint", { MaxTextSize = 22, MinTextSize = 14 }, lbl)
     task.defer(function() box.CanvasPosition = Vector2.new(0, 1e6) end)
 end
 
