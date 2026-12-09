@@ -1,5 +1,6 @@
 local Players = game:GetService("Players")
 local HttpService = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
 local RS = game:GetService("ReplicatedStorage")
 local UIS = game:GetService("UserInputService")
 local player = Players.LocalPlayer
@@ -14,6 +15,8 @@ end
 local WEBHOOK = tostring(cfg("Webhook URL", ""))
 local ITEMS = cfg("Items", { "BaryonFragment", "Essence", "GoldenSeal", "DemonicSyringe" })
 local DELAY = cfg("Ready Delay", 8)
+local HOP_MIN = tonumber(cfg("Hop Min Players", 2)) or 2
+local HOP_FLAG = "autotrade_hop.json"
 local autoOn = cfg("Auto Accept", true)
 
 local ALLOW = {}
@@ -112,10 +115,10 @@ end
 
 local status = label("Receiver  |  Waiting for trade", 12, Color3.fromRGB(181, 186, 193))
 
-local btnRow = mk("Frame", { Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, LayoutOrder = nextOrder() }, body)
-local function button(text, x)
+local btnRow = mk("Frame", { Size = UDim2.new(1, 0, 0, 66), BackgroundTransparency = 1, LayoutOrder = nextOrder() }, body)
+local function button(text, x, y, w)
     local b = mk("TextButton", {
-        Size = UDim2.new(0, 102, 1, 0), Position = UDim2.new(0, x, 0, 0), BackgroundColor3 = Color3.fromRGB(38, 40, 45),
+        Size = UDim2.new(0, w or 102, 0, 30), Position = UDim2.new(0, x, 0, y or 0), BackgroundColor3 = Color3.fromRGB(38, 40, 45),
         Text = text, TextColor3 = TXT, Font = Enum.Font.GothamBold, TextSize = 11, AutoButtonColor = true,
     }, btnRow)
     mk("UICorner", { CornerRadius = UDim.new(0, 8) }, b)
@@ -126,6 +129,7 @@ end
 local bCopy = button("Copy JobId", 0)
 local bAuto = button("", 108)
 local bEnd = button("End Cycle", 216)
+local bHop = button("Hop Server", 0, 36, 318)
 bEnd.BackgroundColor3 = Color3.fromRGB(42, 51, 80)
 bEnd.TextColor3 = Color3.fromRGB(169, 187, 255)
 
@@ -199,7 +203,8 @@ end)
 
 -- ===== Tombol =====
 bCopy.Activated:Connect(function()
-    if setclipboard then setclipboard(game.JobId) end
+    if setclipboard then pcall(setclipboard, game.JobId) end
+    print("[AUTO TRADE] JobId: " .. game.JobId)
     bCopy.Text = "Copied"
     task.delay(1.5, function() bCopy.Text = "Copy JobId" end)
 end)
@@ -248,9 +253,81 @@ bEnd.Activated:Connect(function()
     task.delay(2, function() setStatus("Waiting for trade") end)
 end)
 
+-- ===== Hop Server =====
+local cur
+local hopping = false
+
+local function fetchServers(cursor)
+    local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s")
+        :format(game.PlaceId, cursor and ("&cursor=" .. cursor) or "")
+    local body
+    local r = request or http_request or (syn and syn.request)
+    if r then
+        local ok, res = pcall(r, { Url = url, Method = "GET" })
+        if ok and res and res.Body then body = res.Body end
+    end
+    if not body then
+        local ok, res = pcall(function() return game:HttpGet(url) end)
+        if ok then body = res end
+    end
+    if not body then return nil end
+    local ok, d = pcall(function() return HttpService:JSONDecode(body) end)
+    if ok and type(d) == "table" then return d end
+end
+
+bHop.Activated:Connect(function()
+    if hopping then return end
+    if cur and not cur.closed then
+        setStatus("Trade in progress")
+        task.delay(2, function() setStatus("Waiting for trade") end)
+        return
+    end
+    hopping = true
+    setStatus("Finding server...")
+
+    task.spawn(function()
+        local best, cursor = nil, nil
+        for _ = 1, 3 do
+            local d = fetchServers(cursor)
+            if not d or type(d.data) ~= "table" then break end
+            for _, sv in ipairs(d.data) do
+                local pl, mx = tonumber(sv.playing) or 0, tonumber(sv.maxPlayers) or 0
+                if sv.id ~= game.JobId and pl >= HOP_MIN and pl < mx - 1 then
+                    if not best or pl < best.playing then best = sv end
+                end
+            end
+            if best or not d.nextPageCursor then break end
+            cursor = d.nextPageCursor
+        end
+
+        if not best then
+            setStatus("No server found")
+            hopping = false
+            task.delay(3, function() setStatus("Waiting for trade") end)
+            return
+        end
+
+        setStatus(("Hopping (%d players)"):format(best.playing))
+        if writefile then pcall(writefile, HOP_FLAG, "1") end
+        pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, best.id, player) end)
+        -- kalau teleport berhasil, script ini berhenti; sampai sini berarti gagal
+        task.wait(15)
+        if isfile and delfile and isfile(HOP_FLAG) then pcall(delfile, HOP_FLAG) end
+        setStatus("Hop failed")
+        hopping = false
+        task.delay(3, function() setStatus("Waiting for trade") end)
+    end)
+end)
+
+-- JobId server ini ke console; kirim ke webhook kalau baru pindah server
+print("[AUTO TRADE] JobId: " .. game.JobId)
+if isfile and isfile(HOP_FLAG) then
+    if delfile then pcall(delfile, HOP_FLAG) end
+    post("AUTO TRADE", "-# New server\n\nJobId : " .. game.JobId)
+end
+
 -- ===== Trade =====
 local T = RS:WaitForChild("Remotes"):WaitForChild("Trade")
-local cur
 
 T:WaitForChild("Closed").OnClientEvent:Connect(function(d)
     if cur then
