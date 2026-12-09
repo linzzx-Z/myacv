@@ -43,6 +43,8 @@ local function report()
         e = count("Essence"),
         g = count("GoldenSeal"),
         d = count("DemonicSyringe"),
+        p = count("PermafrostSyringe"),
+        m = count("MutateMachine"),
     }
     local parts = {}
     for k, v in pairs(q) do
