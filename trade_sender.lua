@@ -12,12 +12,22 @@ local function cfg(k, d)
     return v
 end
 
-local RECEIVER = tostring(cfg("Receiver Username", ""))
-local JOB_ID = tostring(cfg("Job Id", "")) -- kosong = otomatis lewat file receiver
+-- "Receiver Username" bisa 1 nama (string) atau beberapa nama (table); kosong = receiver mana saja
+local WANT = {}
+do
+    local r = cfg("Receiver Username", {})
+    if type(r) == "string" then r = { r } end
+    for _, v in ipairs(r) do
+        if tostring(v) ~= "" then WANT[tostring(v):lower()] = true end
+    end
+end
+
+local TRADE_URL = tostring(cfg("Trade URL", ""))
+local TRADE_KEY = tostring(cfg("Trade Key", ""))
 local PLACE_ID = cfg("Place Id", 133151378618377)
 local JOIN_RETRY = cfg("Join Retry", 5)
-local POLL = cfg("Poll Delay", 10)
-local STALE = cfg("Receiver Timeout", 60)
+local POLL = tonumber(cfg("Poll Delay", 30)) or 30
+local MAX_FAIL = tonumber(cfg("Max Failures", 40)) or 40
 local ITEMS = cfg("Items", { "Essence", "GoldenSeal", "DemonicSyringe", "PermafrostSyringe", "MutateMachine" })
 for i, v in ipairs(ITEMS) do ITEMS[i] = (tostring(v):gsub("[%s_%-]", "")) end
 local MAX = tonumber(cfg("Max Per Item", 0)) or 0
@@ -27,27 +37,10 @@ local SHUTDOWN = cfg("Shutdown When Done", false)
 local EXIT_DELAY = cfg("Exit Delay", 3)
 local WEBHOOK = tostring(cfg("Webhook URL", ""))
 
-local STATUS_FILE = "autotrade_status.json"
-local FULL_FILE = "autotrade_full.txt"
-local SENDERS_FILE = "autotrade_senders.txt"
-
 if getgenv().TRADE_RUNNING == game.JobId then return end
 getgenv().TRADE_RUNNING = game.JobId
 
 if not game:IsLoaded() then game.Loaded:Wait() end
-
--- ===== File & WService =====
-local function rf(p)
-    if not (isfile and readfile) then return nil end
-    local ok, r = pcall(function()
-        if isfile(p) then return readfile(p) end
-    end)
-    if ok then return r end
-end
-
-local function wf(p, s)
-    if writefile then pcall(writefile, p, s) end
-end
 
 local function track(t)
     if WService and WService.track then pcall(WService.track, t) end
@@ -109,6 +102,10 @@ local function log(msg)
         Text = ("[%s] %s"):format(os.date("%H:%M:%S"), msg), TextColor3 = MUTED, Font = Enum.Font.Code,
         TextSize = 11, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = n,
     }, box)
+    if n > 50 then
+        local first = box:FindFirstChildWhichIsA("TextLabel")
+        if first then first:Destroy() end
+    end
     task.defer(function() box.CanvasPosition = Vector2.new(0, 1e6) end)
 end
 
@@ -144,23 +141,28 @@ local function post(title, desc)
     })
 end
 
-if RECEIVER == "" then log("Receiver Username belum diatur") return end
-
--- daftar sender: receiver tidak menghitung nama di sini saat memutuskan hop
-do
-    local txt = rf(SENDERS_FILE) or ""
-    local found = false
-    for line in txt:gmatch("[^\r\n]+") do
-        if line:lower() == player.Name:lower() then found = true break end
-    end
-    if not found then
-        if appendfile then
-            pcall(appendfile, SENDERS_FILE, player.Name .. "\n")
-        else
-            wf(SENDERS_FILE, txt .. player.Name .. "\n")
-        end
-    end
+if TRADE_URL == "" or TRADE_KEY == "" then
+    log("Trade URL / Trade Key belum diatur")
+    return
 end
+
+-- ===== Apps Script =====
+local function api(q)
+    if not req then return nil end
+    q.key = TRADE_KEY
+    local parts = {}
+    for k, v in pairs(q) do
+        parts[#parts + 1] = k .. "=" .. HttpService:UrlEncode(tostring(v))
+    end
+    local sep = TRADE_URL:find("?", 1, true) and "&" or "?"
+    local ok, res = pcall(req, { Url = TRADE_URL .. sep .. table.concat(parts, "&"), Method = "GET" })
+    if not ok or not res or not res.Body then return nil end
+    local ok2, d = pcall(function() return HttpService:JSONDecode(res.Body) end)
+    if ok2 and type(d) == "table" and d.ok ~= false then return d end
+end
+
+-- daftarkan nama sender (receiver tidak menghitung nama ini saat memutuskan hop)
+api({ a = "get", n = player.Name })
 
 -- tunggu data akun benar-benar termuat (hindari "Backpack empty" palsu)
 do
@@ -220,68 +222,86 @@ do
     log("Backpack: " .. table.concat(p, ", "))
 end
 
--- ===== Cari server receiver =====
-local joinJob, flagged = nil, nil
+-- ===== Pilih receiver dan join servernya =====
+local joinJob = nil
+local flagged = {}
 
 TeleportService.TeleportInitFailed:Connect(function(p, result)
     if p ~= player then return end
     log("Join failed: " .. tostring(result))
-    -- server penuh: tandai supaya receiver hop dan cari server baru
-    if result == Enum.TeleportResult.GameFull and joinJob and JOB_ID == "" then
-        wf(FULL_FILE, joinJob)
-        flagged = joinJob
-        log("Server full, receiver asked to hop")
+    -- server penuh: tandai supaya receiver berhenti menerima sender baru lalu pindah server
+    if result == Enum.TeleportResult.GameFull and joinJob then
+        flagged[joinJob] = true
+        api({ a = "full", j = joinJob })
+        log("Server full, receiver notified")
     end
 end)
 
-local function readStatus()
-    local txt = rf(STATUS_FILE)
-    if not txt then return nil end
-    local ok, d = pcall(function() return HttpService:JSONDecode(txt) end)
-    if ok and type(d) == "table" then return d end
+local function allowed(name)
+    if not next(WANT) then return true end
+    return WANT[tostring(name):lower()] == true
 end
 
--- return JobId tujuan kalau receiver siap, kalau tidak return nil + alasan
+local function hash(s)
+    local h = 0
+    for i = 1, #s do h = (h * 31 + s:byte(i)) % 1000003 end
+    return h
+end
+
+-- return data receiver {n, job, s} atau nil + alasan
 local function target()
-    if JOB_ID ~= "" then return JOB_ID end
-    local s = readStatus()
-    if not s then return nil, "Waiting receiver" end
-    if os.time() - (tonumber(s.t) or 0) > STALE then return nil, "Receiver offline" end
-    if s.state ~= "ready" then return nil, "Receiver finding server" end
-    return s.job
+    local d = api({ a = "get", n = player.Name })
+    if not d or type(d.receivers) ~= "table" then return nil, "Apps Script unreachable" end
+
+    local ready, any = {}, false
+    for _, r in ipairs(d.receivers) do
+        if allowed(r.n) then
+            any = true
+            -- sudah di server receiver yang masih melayani: tetap di sini
+            if r.job == game.JobId and (r.s == "ready" or r.s == "draining") then return r end
+            if r.s == "ready" and not flagged[r.job] then ready[#ready + 1] = r end
+        end
+    end
+    if #ready == 0 then
+        return nil, any and "Receiver finding server" or "Receiver offline"
+    end
+    table.sort(ready, function(a, b) return tostring(a.n) < tostring(b.n) end)
+    return ready[hash(player.Name) % #ready + 1]
 end
 
-local lastMsg
+local lastMsg, waitN = nil, 0
 local function waitServer()
     while true do
-        local job, why = target()
-        if job and job == game.JobId then
-            lastMsg = nil
-            return
+        local r, why = target()
+        if r and r.job == game.JobId then
+            lastMsg, waitN = nil, 0
+            return r
         end
-        if job and job ~= flagged then
-            joinJob = job
-            log("Joining server...")
-            track({ Status = "Joining" })
-            pcall(function() TeleportService:TeleportToPlaceInstance(PLACE_ID, job, player) end)
+        if r then
+            joinJob = r.job
+            log("Joining " .. tostring(r.n) .. "...")
+            track({ Status = "Joining " .. tostring(r.n) })
+            pcall(function() TeleportService:TeleportToPlaceInstance(PLACE_ID, r.job, player) end)
             -- teleport berhasil = script ini berhenti; sampai sini berarti gagal
             task.wait(JOIN_RETRY)
         else
-            if job then why = "Server full, waiting new server" end
             if why ~= lastMsg then
                 log(why)
                 track({ Status = why })
-                lastMsg = why
+                lastMsg, waitN = why, 0
             end
-            task.wait(POLL + math.random())
+            waitN += 1
+            -- makin lama menunggu, makin jarang cek (maks 2x)
+            local mul = waitN > 6 and 2 or 1
+            task.wait(POLL * mul * (0.8 + math.random() * 0.4))
         end
     end
 end
 
-local function findReceiver()
-    local want = RECEIVER:lower()
+local function findReceiver(name)
+    local want = tostring(name):lower()
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= player and (p.Name:lower() == want or p.DisplayName:lower() == want) then
+        if p ~= player and p.Name:lower() == want then
             return p
         end
     end
@@ -327,7 +347,7 @@ end
 
 local function tradeWith(rec)
     local failures = 0
-    while remaining() > 0 and failures < 10 and rec.Parent == Players do
+    while remaining() > 0 and failures < MAX_FAIL and rec.Parent == Players do
         closed, reason = false, nil
         local before = {}
         for _, id in ipairs(ITEMS) do before[id] = count(id) end
@@ -377,7 +397,7 @@ local function tradeWith(rec)
             failures = 0
         else
             failures += 1
-            log("Not completed: " .. tostring(reason or ser(lastErr)))
+            log("Not completed (queue): " .. tostring(reason or ser(lastErr)))
             call("Cancel")
             task.wait(3)
         end
@@ -387,21 +407,21 @@ end
 
 -- ===== Loop utama =====
 while remaining() > 0 do
-    waitServer()
-    log("Joined server")
+    local info = waitServer()
+    log("Joined server of " .. tostring(info.n))
 
     local rec
     local tw = os.clock()
     log("Waiting for receiver...")
     while not rec and os.clock() - tw < 45 do
-        rec = findReceiver()
+        rec = findReceiver(info.n)
         if not rec then task.wait(1) end
     end
 
     if rec then
         log("Receiver found: " .. rec.Name)
         local failures = tradeWith(rec)
-        if remaining() > 0 and failures >= 10 then
+        if remaining() > 0 and failures >= MAX_FAIL then
             log("Trade failed, retry in 30s")
             task.wait(30)
         end
