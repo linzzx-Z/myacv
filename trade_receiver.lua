@@ -13,17 +13,19 @@ local function cfg(k, d)
 end
 
 local WEBHOOK = tostring(cfg("Webhook URL", ""))
+local TRADE_URL = tostring(cfg("Trade URL", ""))
+local TRADE_KEY = tostring(cfg("Trade Key", ""))
 local ITEMS = cfg("Items", { "Essence", "GoldenSeal", "DemonicSyringe", "PermafrostSyringe", "MutateMachine" })
 local DELAY = cfg("Ready Delay", 8)
 local MAX_OTHERS = tonumber(cfg("Max Others", 1)) or 1
 local AUTO_HOP = cfg("Auto Hop", true)
 local HOP_COOLDOWN = tonumber(cfg("Hop Cooldown", 12)) or 12
+local SYNC = tonumber(cfg("Sync Delay", 5)) or 5
 local EXTRA_SENDERS = cfg("Sender Names", {})
 local autoOn = cfg("Auto Accept", true)
 
-local STATUS_FILE = "autotrade_status.json"
-local FULL_FILE = "autotrade_full.txt"
-local SENDERS_FILE = "autotrade_senders.txt"
+local extraSet = {}
+for _, v in ipairs(EXTRA_SENDERS) do extraSet[tostring(v):lower()] = true end
 
 local ALLOW = {}
 for _, v in ipairs(cfg("Allowed", {})) do ALLOW[tostring(v):lower()] = true end
@@ -33,24 +35,16 @@ getgenv().RECEIVER_RUNNING = game.JobId
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 
--- ===== File & WService =====
-local function rf(p)
-    if not (isfile and readfile) then return nil end
-    local ok, r = pcall(function()
-        if isfile(p) then return readfile(p) end
-    end)
-    if ok then return r end
+if TRADE_URL == "" or TRADE_KEY == "" then
+    warn("[AUTO TRADE] Trade URL / Trade Key belum diatur")
+    return
 end
 
-local function wf(p, s)
-    if writefile then pcall(writefile, p, s) end
-end
-
+-- ===== WService & Helper =====
 local function track(t)
     if WService and WService.track then pcall(WService.track, t) end
 end
 
--- ===== Helper =====
 local function nice(id)
     return (tostring(id):gsub("(%l)(%u)", "%1 %2"))
 end
@@ -91,38 +85,67 @@ local function post(title, desc)
     })
 end
 
--- ===== State =====
--- checking = baru masuk server, searching = cari server, ready = sender boleh join
-local state = "checking"
-
-local function writeStatus(s)
-    wf(STATUS_FILE, HttpService:JSONEncode({
-        job = game.JobId, place = game.PlaceId, state = s, t = os.time(), by = player.Name,
-    }))
-end
-
-local function senderSet()
-    local set = {}
-    for _, v in ipairs(EXTRA_SENDERS) do set[tostring(v):lower()] = true end
-    local txt = rf(SENDERS_FILE)
-    if txt then
-        for line in txt:gmatch("[^\r\n]+") do set[line:lower()] = true end
+-- ===== Apps Script =====
+local function api(q)
+    if not req then return nil end
+    q.key = TRADE_KEY
+    local parts = {}
+    for k, v in pairs(q) do
+        parts[#parts + 1] = k .. "=" .. HttpService:UrlEncode(tostring(v))
     end
-    return set
+    local sep = TRADE_URL:find("?", 1, true) and "&" or "?"
+    local ok, res = pcall(req, { Url = TRADE_URL .. sep .. table.concat(parts, "&"), Method = "GET" })
+    if not ok or not res or not res.Body then return nil end
+    local ok2, d = pcall(function() return HttpService:JSONDecode(res.Body) end)
+    if ok2 and type(d) == "table" then return d end
 end
 
--- jumlah pemain selain receiver dan sender
+-- ===== State =====
+-- checking = baru masuk server, searching = cari server, ready = sender boleh join,
+-- draining = server penuh: layani sender yang ada, lalu hop
+local state = "checking"
+local sendersSet, recvSet = {}, {}
+local fullHere = false
+
+local function toSet(list)
+    local s = {}
+    for _, v in ipairs(list) do s[tostring(v):lower()] = true end
+    return s
+end
+
+local function beat()
+    local d = api({ a = "recv", n = player.Name, j = game.JobId, s = state })
+    if not d or d.ok == false then return false end
+    if type(d.senders) == "table" then sendersSet = toSet(d.senders) end
+    if type(d.receivers) == "table" then recvSet = toSet(d.receivers) end
+    fullHere = d.full == true
+    return true
+end
+
+local function isSender(name)
+    local nm = name:lower()
+    return sendersSet[nm] or extraSet[nm] or false
+end
+
+-- jumlah pemain selain receiver, sender, dan receiver lain
 local function others()
-    local set = senderSet()
     local n = 0
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= player and not set[p.Name:lower()] then n += 1 end
+        local nm = p.Name:lower()
+        if p ~= player and not isSender(p.Name) and not recvSet[nm] then n += 1 end
     end
     return n
 end
 
-if delfile and isfile and isfile(FULL_FILE) then pcall(delfile, FULL_FILE) end
-writeStatus(state)
+local function sendersHere()
+    local n = 0
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= player and isSender(p.Name) then n += 1 end
+    end
+    return n
+end
+
+beat()
 
 -- ===== GUI =====
 local BG, BAR, TXT, MUTED, PANEL, STROKE =
@@ -237,6 +260,7 @@ end
 
 local function idleText()
     if state == "ready" then return "Ready, waiting for sender" end
+    if state == "draining" then return "Server full, serving senders" end
     if state == "searching" then return "Finding server" end
     return "Checking server"
 end
@@ -262,7 +286,7 @@ end
 task.spawn(function()
     while true do
         refresh()
-        task.wait(1)
+        task.wait(3)
     end
 end)
 
@@ -385,9 +409,8 @@ local function fetchServers(cursor)
     local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s")
         :format(game.PlaceId, cursor and ("&cursor=" .. cursor) or "")
     local body
-    local r = request or http_request or (syn and syn.request)
-    if r then
-        local ok, res = pcall(r, { Url = url, Method = "GET" })
+    if req then
+        local ok, res = pcall(req, { Url = url, Method = "GET" })
         if ok and res and res.Body then body = res.Body end
     end
     if not body then
@@ -423,12 +446,12 @@ local function doHop()
     if hopping then return end
     hopping = true
     state = "searching"
-    writeStatus(state)
+    beat()
 
     task.spawn(function()
         local fails = 0
         while true do
-            writeStatus(state)
+            beat()
             if cur and not cur.closed then
                 setStatus("Waiting trade end")
                 task.wait(2)
@@ -463,19 +486,26 @@ end)
 print("[AUTO TRADE] JobId: " .. game.JobId)
 
 -- ===== Monitor server =====
--- hop hanya kalau: ada pemain non-sender melebihi Max Others, atau sender menandai server penuh
+-- hop hanya kalau: pemain non-sender melebihi Max Others, atau server ditandai penuh
+-- (penuh: layani dulu sender yang sudah ada, baru hop)
 task.spawn(function()
     task.wait(6)
-    local okN, badSince = 0, nil
+    local okN, badSince, idleN = 0, nil, 0
     while true do
         if not hopping then
+            beat()
             local n = others()
-            local flag = rf(FULL_FILE)
-            flag = flag and (flag:gsub("%s", "")) or nil
 
-            if AUTO_HOP and flag == game.JobId then
-                setStatus("Server full, hopping")
-                doHop()
+            if AUTO_HOP and (fullHere or state == "draining") then
+                if state ~= "draining" then
+                    state = "draining"
+                    setStatus(idleText())
+                end
+                if sendersHere() == 0 and not (cur and not cur.closed) then idleN += 1 else idleN = 0 end
+                if idleN >= 2 then
+                    setStatus("Senders done, hopping")
+                    doHop()
+                end
             elseif n > MAX_OTHERS then
                 okN = 0
                 badSince = badSince or os.clock()
@@ -492,12 +522,8 @@ task.spawn(function()
                     setStatus(idleText())
                 end
             end
-
-            if not hopping then
-                writeStatus(state)
-                track({ Others = n })
-            end
+            track({ Others = n })
         end
-        task.wait(4)
+        task.wait(SYNC)
     end
 end)
