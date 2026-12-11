@@ -13,11 +13,17 @@ local function cfg(k, d)
 end
 
 local WEBHOOK = tostring(cfg("Webhook URL", ""))
-local ITEMS = cfg("Items", { "BaryonFragment", "Essence", "GoldenSeal", "DemonicSyringe" })
+local ITEMS = cfg("Items", { "Essence", "GoldenSeal", "DemonicSyringe", "PermafrostSyringe", "MutateMachine" })
 local DELAY = cfg("Ready Delay", 8)
-local HOP_MIN = tonumber(cfg("Hop Min Players", 2)) or 2
-local HOP_FLAG = "autotrade_hop.json"
+local MAX_OTHERS = tonumber(cfg("Max Others", 1)) or 1
+local AUTO_HOP = cfg("Auto Hop", true)
+local HOP_COOLDOWN = tonumber(cfg("Hop Cooldown", 12)) or 12
+local EXTRA_SENDERS = cfg("Sender Names", {})
 local autoOn = cfg("Auto Accept", true)
+
+local STATUS_FILE = "autotrade_status.json"
+local FULL_FILE = "autotrade_full.txt"
+local SENDERS_FILE = "autotrade_senders.txt"
 
 local ALLOW = {}
 for _, v in ipairs(cfg("Allowed", {})) do ALLOW[tostring(v):lower()] = true end
@@ -26,6 +32,23 @@ if getgenv().RECEIVER_RUNNING == game.JobId then return end
 getgenv().RECEIVER_RUNNING = game.JobId
 
 if not game:IsLoaded() then game.Loaded:Wait() end
+
+-- ===== File & WService =====
+local function rf(p)
+    if not (isfile and readfile) then return nil end
+    local ok, r = pcall(function()
+        if isfile(p) then return readfile(p) end
+    end)
+    if ok then return r end
+end
+
+local function wf(p, s)
+    if writefile then pcall(writefile, p, s) end
+end
+
+local function track(t)
+    if WService and WService.track then pcall(WService.track, t) end
+end
 
 -- ===== Helper =====
 local function nice(id)
@@ -67,6 +90,39 @@ local function post(title, desc)
         }),
     })
 end
+
+-- ===== State =====
+-- checking = baru masuk server, searching = cari server, ready = sender boleh join
+local state = "checking"
+
+local function writeStatus(s)
+    wf(STATUS_FILE, HttpService:JSONEncode({
+        job = game.JobId, place = game.PlaceId, state = s, t = os.time(), by = player.Name,
+    }))
+end
+
+local function senderSet()
+    local set = {}
+    for _, v in ipairs(EXTRA_SENDERS) do set[tostring(v):lower()] = true end
+    local txt = rf(SENDERS_FILE)
+    if txt then
+        for line in txt:gmatch("[^\r\n]+") do set[line:lower()] = true end
+    end
+    return set
+end
+
+-- jumlah pemain selain receiver dan sender
+local function others()
+    local set = senderSet()
+    local n = 0
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= player and not set[p.Name:lower()] then n += 1 end
+    end
+    return n
+end
+
+if delfile and isfile and isfile(FULL_FILE) then pcall(delfile, FULL_FILE) end
+writeStatus(state)
 
 -- ===== GUI =====
 local BG, BAR, TXT, MUTED, PANEL, STROKE =
@@ -113,7 +169,7 @@ local function label(text, size, color, font)
     }, body)
 end
 
-local status = label("Receiver  |  Waiting for trade", 12, Color3.fromRGB(181, 186, 193))
+local status = label("Receiver  |  Checking server", 12, Color3.fromRGB(181, 186, 193))
 
 local btnRow = mk("Frame", { Size = UDim2.new(1, 0, 0, 66), BackgroundTransparency = 1, LayoutOrder = nextOrder() }, body)
 local function button(text, x, y, w)
@@ -174,7 +230,16 @@ UIS.InputChanged:Connect(function(i)
     end
 end)
 
-local function setStatus(t) status.Text = "Receiver  |  " .. t end
+local function setStatus(t)
+    status.Text = "Receiver  |  " .. t
+    track({ Status = t })
+end
+
+local function idleText()
+    if state == "ready" then return "Ready, waiting for sender" end
+    if state == "searching" then return "Finding server" end
+    return "Checking server"
+end
 
 -- ===== Cycle =====
 local cycle
@@ -217,7 +282,7 @@ end)
 bEnd.Activated:Connect(function()
     if cycle.trades == 0 then
         setStatus("No trades in this cycle")
-        task.delay(2, function() setStatus("Waiting for trade") end)
+        task.delay(2, function() setStatus(idleText()) end)
         return
     end
 
@@ -239,7 +304,7 @@ bEnd.Activated:Connect(function()
             local v = cycle.senders[name][id] or 0
             if v > 0 then it[#it + 1] = nice(id) .. " " .. v end
         end
-        parts[#parts + 1] = "||" .. name .. "||" .. "\n-# " .. table.concat(it, "  |  ")
+        parts[#parts + 1] = name .. "\n-# " .. table.concat(it, "  |  ")
     end
 
     post("TOTAL ITEM IN THIS CYCLE",
@@ -250,83 +315,11 @@ bEnd.Activated:Connect(function()
     newCycle()
     refresh()
     setStatus("Cycle sent")
-    task.delay(2, function() setStatus("Waiting for trade") end)
+    task.delay(2, function() setStatus(idleText()) end)
 end)
-
--- ===== Hop Server =====
-local cur
-local hopping = false
-
-local function fetchServers(cursor)
-    local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s")
-        :format(game.PlaceId, cursor and ("&cursor=" .. cursor) or "")
-    local body
-    local r = request or http_request or (syn and syn.request)
-    if r then
-        local ok, res = pcall(r, { Url = url, Method = "GET" })
-        if ok and res and res.Body then body = res.Body end
-    end
-    if not body then
-        local ok, res = pcall(function() return game:HttpGet(url) end)
-        if ok then body = res end
-    end
-    if not body then return nil end
-    local ok, d = pcall(function() return HttpService:JSONDecode(body) end)
-    if ok and type(d) == "table" then return d end
-end
-
-bHop.Activated:Connect(function()
-    if hopping then return end
-    if cur and not cur.closed then
-        setStatus("Trade in progress")
-        task.delay(2, function() setStatus("Waiting for trade") end)
-        return
-    end
-    hopping = true
-    setStatus("Finding server...")
-
-    task.spawn(function()
-        local best, cursor = nil, nil
-        for _ = 1, 3 do
-            local d = fetchServers(cursor)
-            if not d or type(d.data) ~= "table" then break end
-            for _, sv in ipairs(d.data) do
-                local pl, mx = tonumber(sv.playing) or 0, tonumber(sv.maxPlayers) or 0
-                if sv.id ~= game.JobId and pl >= HOP_MIN and pl < mx - 1 then
-                    if not best or pl < best.playing then best = sv end
-                end
-            end
-            if best or not d.nextPageCursor then break end
-            cursor = d.nextPageCursor
-        end
-
-        if not best then
-            setStatus("No server found")
-            hopping = false
-            task.delay(3, function() setStatus("Waiting for trade") end)
-            return
-        end
-
-        setStatus(("Hopping (%d players)"):format(best.playing))
-        if writefile then pcall(writefile, HOP_FLAG, "1") end
-        pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, best.id, player) end)
-        -- kalau teleport berhasil, script ini berhenti; sampai sini berarti gagal
-        task.wait(15)
-        if isfile and delfile and isfile(HOP_FLAG) then pcall(delfile, HOP_FLAG) end
-        setStatus("Hop failed")
-        hopping = false
-        task.delay(3, function() setStatus("Waiting for trade") end)
-    end)
-end)
-
--- JobId server ini ke console; kirim ke webhook kalau baru pindah server
-print("[AUTO TRADE] JobId: " .. game.JobId)
-if isfile and isfile(HOP_FLAG) then
-    if delfile then pcall(delfile, HOP_FLAG) end
-    post("AUTO TRADE", "-# New server\n\nJobId : " .. game.JobId)
-end
 
 -- ===== Trade =====
+local cur
 local T = RS:WaitForChild("Remotes"):WaitForChild("Trade")
 
 T:WaitForChild("Closed").OnClientEvent:Connect(function(d)
@@ -356,8 +349,9 @@ T:WaitForChild("Incoming").OnClientEvent:Connect(function(d)
             pcall(function() T.Accept:InvokeServer(nil) end)
             task.wait(1.1)
         end
+        s.closed = true
 
-        if s.closed and s.reason == "Completed" then
+        if s.reason == "Completed" then
             task.wait(2)
             local after = counts()
             local lines, got = {}, false
@@ -374,11 +368,136 @@ T:WaitForChild("Incoming").OnClientEvent:Connect(function(d)
             if got then
                 cycle.senders[s.sender] = rec
                 cycle.trades += 1
-                post("AUTO TRADE", "-# Items received\n\nFrom : " .. "||" .. s.sender .. "||" .. "\n\n" .. table.concat(lines, "\n"))
+                post("AUTO TRADE", "-# Items received\n\nFrom : " .. s.sender .. "\n\n" .. table.concat(lines, "\n"))
             end
             refresh()
+            track({ Trades = cycle.trades })
         end
 
-        setStatus("Waiting for trade")
+        setStatus(idleText())
     end)
+end)
+
+-- ===== Hop Server =====
+local hopping = false
+
+local function fetchServers(cursor)
+    local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s")
+        :format(game.PlaceId, cursor and ("&cursor=" .. cursor) or "")
+    local body
+    local r = request or http_request or (syn and syn.request)
+    if r then
+        local ok, res = pcall(r, { Url = url, Method = "GET" })
+        if ok and res and res.Body then body = res.Body end
+    end
+    if not body then
+        local ok, res = pcall(function() return game:HttpGet(url) end)
+        if ok then body = res end
+    end
+    if not body then return nil end
+    local ok, d = pcall(function() return HttpService:JSONDecode(body) end)
+    if ok and type(d) == "table" and type(d.data) == "table" then return d end
+end
+
+-- server dengan pemain sedikit: pemain sekarang <= Max Others, jadi setelah masuk hanya receiver + 1 orang
+local function findServer()
+    local cursor
+    for _ = 1, 3 do
+        local d = fetchServers(cursor)
+        if not d then return nil, false end
+        local cands = {}
+        for _, sv in ipairs(d.data) do
+            local pl, mx = tonumber(sv.playing) or 0, tonumber(sv.maxPlayers) or 0
+            if sv.id ~= game.JobId and pl >= 1 and pl <= MAX_OTHERS and pl < mx then
+                cands[#cands + 1] = sv
+            end
+        end
+        if #cands > 0 then return cands[math.random(#cands)], true end
+        if not d.nextPageCursor then break end
+        cursor = d.nextPageCursor
+    end
+    return nil, true
+end
+
+local function doHop()
+    if hopping then return end
+    hopping = true
+    state = "searching"
+    writeStatus(state)
+
+    task.spawn(function()
+        local fails = 0
+        while true do
+            writeStatus(state)
+            if cur and not cur.closed then
+                setStatus("Waiting trade end")
+                task.wait(2)
+            else
+                setStatus("Finding server")
+                local sv, okFetch = findServer()
+                if sv then
+                    setStatus(("Hopping (%d players)"):format(sv.playing))
+                    pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, sv.id, player) end)
+                    -- teleport berhasil = script ini berhenti; sampai sini berarti gagal
+                    task.wait(20)
+                else
+                    if not okFetch then fails += 1 end
+                    if fails >= 3 then
+                        fails = 0
+                        pcall(function() TeleportService:Teleport(game.PlaceId, player) end)
+                        task.wait(20)
+                    else
+                        setStatus("No server found")
+                        task.wait(HOP_COOLDOWN)
+                    end
+                end
+            end
+        end
+    end)
+end
+
+bHop.Activated:Connect(function()
+    doHop()
+end)
+
+print("[AUTO TRADE] JobId: " .. game.JobId)
+
+-- ===== Monitor server =====
+-- hop hanya kalau: ada pemain non-sender melebihi Max Others, atau sender menandai server penuh
+task.spawn(function()
+    task.wait(6)
+    local okN, badSince = 0, nil
+    while true do
+        if not hopping then
+            local n = others()
+            local flag = rf(FULL_FILE)
+            flag = flag and (flag:gsub("%s", "")) or nil
+
+            if AUTO_HOP and flag == game.JobId then
+                setStatus("Server full, hopping")
+                doHop()
+            elseif n > MAX_OTHERS then
+                okN = 0
+                badSince = badSince or os.clock()
+                local grace = (state == "ready") and 15 or 0
+                if AUTO_HOP and os.clock() - badSince >= grace then
+                    setStatus(("%d other players, hopping"):format(n))
+                    doHop()
+                end
+            else
+                badSince = nil
+                okN += 1
+                if state ~= "ready" and okN >= 2 then
+                    state = "ready"
+                    setStatus(idleText())
+                end
+            end
+
+            if not hopping then
+                writeStatus(state)
+                track({ Others = n })
+            end
+        end
+        task.wait(4)
+    end
 end)
